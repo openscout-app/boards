@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { pickBoard, shapeBoard, shapeBoards, targetsOf, describeBoard, boardForModel } from "./board.mjs";
-import { boardSource, firstLine, profileLabel, foldRoom, pickRoom, roomsFrom, taskStateNow } from "./rooms.mjs";
+import { boardSource, buildIdentityCatalog, firstLine, profileLabel, foldRoom, pickRoom, roomsFrom, taskStateNow } from "./rooms.mjs";
 import { fixtures } from "../test/fake-runtime.mjs";
 
 const NOW = Date.UTC(2026, 0, 15, 12);
@@ -119,5 +119,54 @@ test("a first line drops Markdown and cuts at a word", () => {
 test("a session profile shows as a short session id", () => {
   assert.equal(profileLabel("session:67aca134-f2e3-439a-a2cb-f75fb0000000"), "session 67aca134");
   assert.equal(profileLabel("session-mwtjivju-on5s5o"), "session mwtjivju");
+  assert.equal(profileLabel("flat-antigravity-d205d76c-603b-49aa-b8b9-a18b1c6cd326"), "antigravity:d205d76c");
   assert.equal(profileLabel("designer"), "designer");
+});
+
+test("foldRoom resolves local agent codenames, roster tags, remote hosts, and custodian Scout steps", () => {
+  const { catalog, harnesses } = buildIdentityCatalog({
+    nodeId: "arts-mini-local-openscout",
+    snapshot: {
+      nodes: {
+        "arts-mini-local-openscout": { id: "arts-mini-local-openscout", name: "arts-mini" },
+        "air-local-openscout": { id: "air-local-openscout", name: "air.local" },
+      },
+      agents: {
+        "openscout-popper.air-local": {
+          id: "openscout-popper.air-local",
+          displayName: "openscout-popper",
+          handle: "openscout-popper",
+          authorityNodeId: "air-local-openscout",
+          roster: { number: 42, numberText: "042", projectCode: "OS", code: "OS-042", label: "OS 042" },
+        },
+      },
+      endpoints: {
+        "ep-1": { agentId: "openscout-popper.air-local", harness: "claude", state: "active", sessionId: "session-mx3n3m14", nodeId: "air-local-openscout" },
+      },
+    },
+  });
+  const op = "vercel:user:u1";
+  const fold = foldRoom({
+    operatorPrincipal: op,
+    harnesses,
+    catalog,
+    now: NOW,
+    messages: [
+      { id: "m1", channel: "general", re: null, text: "Check feed", labels: { "scout.agent": "operator" }, by: { actor: `${op}+scout`, principal: op, profile: "scout" }, task: { state: "ready", owner: op, needs: [] }, createdAt: NOW - 2000 },
+      { id: "r1", channel: "general", re: "m1", text: "Done", labels: {}, by: { actor: `${op}+session-mx3n3m14-hqd1c7`, principal: op, profile: "session-mx3n3m14-hqd1c7" }, createdAt: NOW - 500 },
+    ],
+    handoffs: [
+      { id: "h1", taskId: "m1", kind: "claimed", at: NOW - 1500, cursor: "1", actor: { actor: `${op}+scout`, principal: op, profile: "scout" }, to: `${op}+session-mx3n3m14-hqd1c7`, scout: { agentId: "session-mx3n3m14" } },
+      { id: "h2", taskId: "m1", kind: "released", at: NOW - 1000, cursor: "2", actor: { actor: `${op}+scout`, principal: op, profile: "scout" } },
+    ],
+  });
+  assert.equal(fold.posts[0].by.label, "You");
+  assert.equal(fold.posts[0].steps[0].by.kind, "system");
+  assert.equal(fold.posts[0].steps[0].by.label, "Scout");
+  assert.equal(fold.posts[0].steps[0].to.label, "openscout-popper");
+  assert.equal(fold.posts[0].steps[0].to.roster.label, "OS 042");
+  assert.equal(fold.posts[0].steps[0].to.isRemote, true);
+  assert.equal(fold.posts[0].steps[0].to.host, "air.local");
+  assert.equal(fold.posts[0].replies[0].by.label, "openscout-popper");
+  assert.equal(fold.posts[0].replies[0].by.harness, "claude");
 });

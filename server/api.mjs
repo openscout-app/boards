@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { APP, hello } from "./local.mjs";
 import { RuntimeDown, RuntimeError, health, rt } from "./runtime.mjs";
 import { CARDS_PER_COLUMN, pickBoard, shapeBoard, shapeBoards } from "./board.mjs";
-import { defaultView, foldRoom, harnessesFrom, roomsFrom } from "./rooms.mjs";
+import { buildIdentityCatalog, defaultView, foldRoom, harnessesFrom, roomsFrom } from "./rooms.mjs";
 import { changed, events } from "./live.mjs";
 
 export { APP };
@@ -125,11 +125,20 @@ export async function listRooms() {
   return list === null ? null : { connections: list.length, rooms: roomsFrom(list) };
 }
 
-let harnessCache = null;
-async function harnesses() {
-  if (harnessCache && Date.now() - harnessCache.at < 30e3) return harnessCache.value;
-  const value = harnessesFrom((await rt("/v1/endpoints").catch(() => null))?.endpoints);
-  harnessCache = { at: Date.now(), value };
+let identityCache = null;
+async function identityCatalog() {
+  if (identityCache && Date.now() - identityCache.at < 30e3) return identityCache.value;
+  const [snapshot, nodeInfo, endpointsBody] = await Promise.all([
+    rt("/v1/snapshot?scope=agents").catch(() => null),
+    rt("/v1/node").catch(() => null),
+    rt("/v1/endpoints").catch(() => null),
+  ]);
+  const value = buildIdentityCatalog({
+    snapshot,
+    nodeId: nodeInfo?.id || null,
+    endpoints: endpointsBody?.endpoints,
+  });
+  identityCache = { at: Date.now(), value };
   return value;
 }
 
@@ -140,16 +149,22 @@ export async function readRoom(conversationId) {
     const m = (c.mirror || []).find((x) => x.conversationId === conversationId);
     if (!m) continue;
     const q = (extra) => new URLSearchParams({ connection: c.id, ...extra }).toString();
-    const [msgs, hand, who] = await Promise.all([
+    const [msgs, hand, idData] = await Promise.all([
       rt(`/v1/integrations/vercel-board/messages?${q({ channel: m.channel, limit: "500" })}`),
       rt(`/v1/integrations/vercel-board/handoffs?${q({ limit: "500" })}`),
-      harnesses(),
+      identityCatalog(),
     ]);
+    const resolvedActors = {
+      ...(msgs?.resolvedActors || {}),
+      ...(hand?.resolvedActors || {}),
+    };
     const fold = foldRoom({
       messages: msgs?.messages || [],
       handoffs: (hand?.handoffs || []).filter((h) => h.channel === m.channel),
       operatorPrincipal: c.principal || "",
-      harnesses: who,
+      harnesses: idData.harnesses,
+      resolvedActors,
+      catalog: idData.catalog,
     });
     const [room] = roomsFrom([{ ...c, mirror: [m] }]);
     return { room, view: defaultView(m.channel, fold.posts), lastGoodReadAt: c.lastGoodReadAt ?? null, ...fold };
