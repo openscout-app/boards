@@ -53,28 +53,228 @@ export function pickRoom(rooms, want) {
 
 const shortAgent = (id) => (id.split(".").length > 1 ? id.replace(/\.[a-z0-9-]+$/i, "") : id);
 const principalLabel = (p) => String(p || "").replace(/^vercel:user:/, "");
-
-/** Who an actor is, as a row shows it. A Scout agent named on the event wins; the operator's own
- * principal is "You" whatever profile wrote it (Scout's custodian writes as the `scout` profile). */
-export function who(actor, ctx, agentId = null) {
-  if (agentId) return { kind: "agent", label: profileLabel(shortAgent(agentId)), detail: agentId, harness: ctx.harnesses?.[agentId] || null };
-  if (!actor) return null;
-  if (actor.principal === ctx.operatorPrincipal) return { kind: "operator", label: "You", detail: actor.actor || actor.principal, harness: null };
-  const label = actor.profile && actor.profile !== "scout" ? `${actor.profile} via ${principalLabel(actor.principal)}` : principalLabel(actor.principal);
-  return { kind: "person", label, detail: actor.actor || actor.principal, harness: null };
-}
+const FLAT_HARNESS_SESSION = /^flat-([a-z0-9_-]+)-([0-9a-f]{8})(?:-[0-9a-f-]{4,})?$/i;
+const OPAQUE_SESSION_PREFIX = /^session[:-]([0-9a-z]{8,})/i;
 
 /** A profile names an agent, or a harness session by its ID: that shows as "session" and the ID's
  * first eight characters. */
-export const profileLabel = (p) => p.replace(/^session[:-]([0-9a-z]{8})[0-9a-z-]*$/i, "session $1");
+export const profileLabel = (p) => {
+  const flat = String(p || "").match(FLAT_HARNESS_SESSION);
+  if (flat) return `${flat[1]}:${flat[2]}`;
+  return String(p || "").replace(/^session[:-]([0-9a-z]{8})[0-9a-z-]*$/i, "session $1");
+};
+
+function normalizeKey(value) {
+  const s = typeof value === "string" ? value.trim().replace(/^@+/, "") : "";
+  return s ? s.toLowerCase() : null;
+}
+
+function isGenericSessionName(name) {
+  return /^(?:session[\s:-]+[0-9a-z]{6,}|flat-[a-z0-9-]+-[0-9a-f]{6,})$/i.test(String(name || "").trim());
+}
+
+/** FNV-1a profile slug matching `@openscout/protocol`'s `vercelBoardAgentProfile`. */
+function vercelBoardProfileSlug(agentId, reserved = ["scout", "builder", "reviewer"]) {
+  let slug = String(agentId || "").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-+|-+$/g, "");
+  if (!/^[a-z]/.test(slug)) slug = `a-${slug}`.replace(/-+$/, "");
+  if (slug === agentId && slug.length <= 32 && !reserved.includes(slug)) return slug;
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < agentId.length; i += 1) hash = Math.imul(hash ^ agentId.charCodeAt(i), 0x01000193) >>> 0;
+  return `${slug.slice(0, 24).replace(/-+$/, "")}-${hash.toString(16).padStart(8, "0").slice(0, 7)}`;
+}
+
+/** Build a provider-agnostic agent catalog from `/v1/snapshot?scope=agents` + `/v1/node` + `/v1/endpoints`. */
+export function buildIdentityCatalog({ snapshot = null, nodeId = null, endpoints = null } = {}) {
+  const rawEndpoints = snapshot?.endpoints
+    ? Object.values(snapshot.endpoints)
+    : Array.isArray(endpoints)
+      ? endpoints
+      : Object.values(endpoints || {});
+  const harnesses = {};
+  const epByAgent = new Map();
+  const aliasesByAgent = new Map();
+  for (const ep of rawEndpoints) {
+    if (!ep?.agentId) continue;
+    if (ep.harness && (!harnesses[ep.agentId] || ep.state === "active")) harnesses[ep.agentId] = ep.harness;
+    const prev = epByAgent.get(ep.agentId);
+    const rank = (s) => (s === "active" ? 3 : s === "idle" ? 2 : s === "waiting" ? 1 : 0);
+    if (!prev || rank(ep.state) >= rank(prev.state)) epByAgent.set(ep.agentId, ep);
+    const aliases = aliasesByAgent.get(ep.agentId) || new Set();
+    if (ep.sessionId?.trim()) aliases.add(ep.sessionId.trim());
+    if (typeof ep.metadata?.externalSessionId === "string" && ep.metadata.externalSessionId.trim()) aliases.add(ep.metadata.externalSessionId.trim());
+    if (typeof ep.metadata?.nativeSessionId === "string" && ep.metadata.nativeSessionId.trim()) aliases.add(ep.metadata.nativeSessionId.trim());
+    aliasesByAgent.set(ep.agentId, aliases);
+  }
+  const nodeNames = new Map();
+  for (const n of Object.values(snapshot?.nodes || {})) {
+    if (n?.id && n.name?.trim()) nodeNames.set(n.id, n.name.trim());
+  }
+  const agents = [];
+  const seen = new Set();
+  for (const a of Object.values(snapshot?.agents || {})) {
+    if (!a?.id) continue;
+    seen.add(a.id);
+    const ep = epByAgent.get(a.id);
+    const aliases = new Set(aliasesByAgent.get(a.id) || []);
+    for (const v of [a.handle, a.definitionId, a.selector, a.defaultSelector, a.metadata?.sessionId, a.metadata?.externalSessionId]) {
+      if (typeof v === "string" && v.trim()) aliases.add(v.trim());
+    }
+    aliases.add(vercelBoardProfileSlug(a.id));
+    if (ep?.sessionId?.trim()) aliases.add(vercelBoardProfileSlug(ep.sessionId.trim()));
+    if (a.handle?.trim()) aliases.add(vercelBoardProfileSlug(a.handle.trim().replace(/^@+/, "")));
+    const entryNodeId = a.authorityNodeId || a.homeNodeId || ep?.nodeId || null;
+    const host = (entryNodeId ? nodeNames.get(entryNodeId) : null) || a.nodeQualifier?.trim() || (entryNodeId ? entryNodeId.replace(/-openscout$/i, "") : null);
+    const displayName = a.displayName?.trim();
+    const handle = a.handle?.trim()?.replace(/^@+/, "");
+    const label = (displayName && !isGenericSessionName(displayName)) ? displayName
+      : (handle && !isGenericSessionName(handle)) ? handle
+      : (a.definitionId?.trim() && !isGenericSessionName(a.definitionId)) ? a.definitionId.trim()
+      : displayName || handle || shortAgent(a.id);
+    agents.push({
+      agentId: a.id,
+      label,
+      sessionId: ep?.sessionId?.trim() || (typeof a.metadata?.sessionId === "string" ? a.metadata.sessionId.trim() : null),
+      aliases: [...aliases],
+      roster: a.roster || null,
+      harness: ep?.harness || (typeof a.metadata?.harness === "string" ? a.metadata.harness : null) || null,
+      nodeId: entryNodeId,
+      host,
+      isRemote: Boolean(nodeId && entryNodeId && entryNodeId !== nodeId),
+    });
+  }
+  for (const [agentId, ep] of epByAgent) {
+    if (seen.has(agentId)) continue;
+    const aliases = new Set(aliasesByAgent.get(agentId) || []);
+    aliases.add(vercelBoardProfileSlug(agentId));
+    if (ep.sessionId?.trim()) aliases.add(vercelBoardProfileSlug(ep.sessionId.trim()));
+    const entryNodeId = ep.nodeId || null;
+    const host = (entryNodeId ? nodeNames.get(entryNodeId) : null) || (entryNodeId ? entryNodeId.replace(/-openscout$/i, "") : null);
+    agents.push({
+      agentId,
+      label: profileLabel(shortAgent(agentId)),
+      sessionId: ep.sessionId?.trim() || null,
+      aliases: [...aliases],
+      roster: null,
+      harness: ep.harness || null,
+      nodeId: entryNodeId,
+      host,
+      isRemote: Boolean(nodeId && entryNodeId && entryNodeId !== nodeId),
+    });
+  }
+  return { catalog: { localNodeId: nodeId, agents }, harnesses };
+}
+
+function matchCatalogAgent(candidates, catalog) {
+  const list = candidates.map(normalizeKey).filter(Boolean);
+  if (!list.length || !catalog?.agents?.length) return null;
+  const indexed = catalog.agents.map((entry) => {
+    const keys = new Set();
+    for (const raw of [entry.agentId, shortAgent(entry.agentId), entry.sessionId, ...(entry.aliases || [])]) {
+      const k = normalizeKey(raw);
+      if (k) keys.add(k);
+    }
+    return { entry, keys };
+  });
+  for (const c of list) {
+    const hits = indexed.filter((item) => item.keys.has(c));
+    if (hits.length === 1) return hits[0].entry;
+    if (hits.length > 1) return hits.find((item) => normalizeKey(item.entry.agentId) === c)?.entry || hits[0].entry;
+  }
+  for (const c of list) {
+    const tokens = [c];
+    const sm = c.match(OPAQUE_SESSION_PREFIX);
+    if (sm?.[1]) tokens.push(`session-${sm[1]}`, sm[1]);
+    const fm = c.match(FLAT_HARNESS_SESSION);
+    if (fm?.[2]) tokens.push(fm[2]);
+    for (const token of new Set(tokens)) {
+      if (token.length < 8) continue;
+      const hits = indexed.filter((item) => {
+        for (const k of item.keys) if (k.startsWith(token) || (token.startsWith(k) && k.length >= 8)) return true;
+        return false;
+      });
+      if (hits.length === 1) return hits[0].entry;
+    }
+  }
+  return null;
+}
+
+function whoFromResolved(r, fallbackHarness = null) {
+  return {
+    kind: r.kind,
+    label: r.label,
+    detail: r.detail,
+    harness: r.harness || fallbackHarness || null,
+    ...(r.roster ? { roster: r.roster } : {}),
+    ...(r.host ? { host: r.host } : {}),
+    ...(r.isRemote ? { isRemote: true } : {}),
+  };
+}
+
+function lookupResolved(keys, ctx) {
+  const map = ctx.resolvedActors;
+  if (!map) return null;
+  for (const key of keys) {
+    const clean = typeof key === "string" ? key.trim() : "";
+    if (!clean) continue;
+    if (map[clean]) return whoFromResolved(map[clean], ctx.harnesses?.[clean]);
+  }
+  return null;
+}
+
+function whoFromCatalogEntry(entry, rawDetail) {
+  const detail = [...new Set([entry.agentId, entry.roster?.code, entry.harness, entry.host, rawDetail].filter(Boolean))].join(" · ");
+  return {
+    kind: "agent",
+    label: entry.label,
+    detail,
+    harness: entry.harness || null,
+    ...(entry.roster ? { roster: entry.roster } : {}),
+    ...(entry.host ? { host: entry.host } : {}),
+    ...(entry.isRemote ? { isRemote: true } : {}),
+  };
+}
+
+/** Who an actor is, as a row shows it. Resolved Scout identities win; custodian actions read as "Scout",
+ * and non-custodian agent profiles under the operator's principal stay agents instead of collapsing to "You". */
+export function who(actor, ctx, agentId = null, custodianAction = false) {
+  const explicitAgent = agentId && agentId !== "operator"
+    ? agentId
+    : (actor?.scoutActorId && actor.scoutActorId !== "operator" ? actor.scoutActorId : null);
+  const rawDetail = actor?.actor || actor?.principal || explicitAgent || "";
+  if (custodianAction && actor?.profile === "scout" && !explicitAgent) {
+    return { kind: "system", label: "Scout", detail: rawDetail, harness: null };
+  }
+  const hit = lookupResolved([explicitAgent, actor?.actor], ctx);
+  if (hit) return hit;
+  const matched = matchCatalogAgent([explicitAgent, actor?.profile && actor.profile !== "scout" ? actor.profile : null], ctx.catalog);
+  if (matched) return whoFromCatalogEntry(matched, rawDetail);
+  if (explicitAgent) return { kind: "agent", label: profileLabel(shortAgent(explicitAgent)), detail: explicitAgent, harness: ctx.harnesses?.[explicitAgent] || null };
+  if (!actor) return null;
+  if (actor.principal === ctx.operatorPrincipal) {
+    if (actor.profile && actor.profile !== "scout") {
+      return { kind: "agent", label: profileLabel(actor.profile), detail: rawDetail, harness: null };
+    }
+    return { kind: "operator", label: "You", detail: rawDetail, harness: null };
+  }
+  const label = actor.profile && actor.profile !== "scout" ? `${actor.profile} via ${principalLabel(actor.principal)}` : principalLabel(actor.principal);
+  return { kind: "person", label, detail: rawDetail, harness: null };
+}
 
 /** Who a task is held for, from an actor ID in a hand-off's `to`. */
 function whoTo(target, ctx, agentId = null) {
+  const hit = lookupResolved([agentId, target], ctx);
+  if (hit) return hit;
+  const principal = target ? target.replace(/\+.*$/, "") : null;
+  const profile = target && principal && target !== principal ? target.slice(principal.length + 1) : null;
+  const matched = matchCatalogAgent([agentId, profile && profile !== "scout" ? profile : null], ctx.catalog);
+  if (matched) return whoFromCatalogEntry(matched, target || agentId || "");
   if (agentId) return who(null, ctx, agentId);
   if (!target) return null;
-  const principal = target.replace(/\+.*$/, "");
-  if (principal === ctx.operatorPrincipal) return { kind: "operator", label: "You", detail: target, harness: null };
-  const profile = target !== principal ? target.slice(principal.length + 1) : null;
+  if (principal === ctx.operatorPrincipal) {
+    if (profile && profile !== "scout") return { kind: "agent", label: profileLabel(profile), detail: target, harness: null };
+    if (profile === "scout") return { kind: "system", label: "Scout", detail: target, harness: null };
+    return { kind: "operator", label: "You", detail: target, harness: null };
+  }
   return { kind: profile ? "agent" : "person", label: profile ? profileLabel(profile) : principalLabel(principal), detail: target, harness: null };
 }
 
@@ -120,8 +320,8 @@ const DELETED = "Deleted on the board";
  * with its replies and, for a task, the steps of its hand-off chain. `runs` is Tasks: the tasks
  * grouped by the plan that wrote them, newest run first.
  */
-export function foldRoom({ messages = [], handoffs = [], operatorPrincipal = "", harnesses = {}, now = Date.now() }) {
-  const ctx = { operatorPrincipal, harnesses };
+export function foldRoom({ messages = [], handoffs = [], operatorPrincipal = "", harnesses = {}, resolvedActors = {}, catalog = null, now = Date.now() }) {
+  const ctx = { operatorPrincipal, harnesses, resolvedActors, catalog };
   const byTask = new Map();
   for (const h of handoffs) {
     const list = byTask.get(h.taskId) || [];
@@ -173,12 +373,14 @@ export function foldRoom({ messages = [], handoffs = [], operatorPrincipal = "",
     }
     const steps = events.filter((e) => e.kind !== "created" && e.kind !== "planned").map((e) => ({
       id: e.id, kind: e.kind, at: e.derived ? null : e.at,
-      by: who(e.actor, ctx), to: ["claimed", "assigned", "completed", "failed"].includes(e.kind) ? whoTo(e.to, ctx, e.scout?.agentId) : null,
+      by: who(e.actor, ctx, null, ["claimed", "released", "assigned"].includes(e.kind)),
+      to: ["claimed", "assigned", "completed", "failed"].includes(e.kind) ? whoTo(e.to, ctx, e.scout?.agentId) : null,
       note: firstLine(e.result ?? e.reason ?? null, 120),
     }));
     const own = replies.get(m.id) || [];
+    const rootAgent = m.labels?.["scout.agent"] && m.labels["scout.agent"] !== "operator" ? m.labels["scout.agent"] : null;
     posts.push({
-      id: m.id, at: m.createdAt ?? null, by: who(m.by, ctx), text,
+      id: m.id, at: m.createdAt ?? null, by: who(m.by, ctx, rootAgent), text,
       task: job ? { state: job.state, to: job.to, result: job.result } : null,
       replies: own.sort((a, b) => (a.at ?? 0) - (b.at ?? 0)),
       steps,

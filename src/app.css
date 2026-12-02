@@ -426,6 +426,18 @@ button.chip.room-link:hover { color: var(--ink); box-shadow: inset 0 0 0 1px var
 .actor { display: inline-flex; align-items: center; gap: var(--space-2xs); min-width: 0; max-width: 100%; }
 .who-name { font-weight: var(--scout-pane-title-weight); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .who-name.k-operator { color: var(--accent); }
+.who-name.k-system { color: var(--dim); }
+.who-roster {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--faint);
+  padding: 0 5px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--hairline);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.who-host { font-size: 11px; color: var(--faint); white-space: nowrap; }
 .quoted p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .quoted.folded p { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
 .post-result { font-size: var(--text-md); }

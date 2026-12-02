@@ -104,6 +104,8 @@ function WhoName({ who }: { who: Who | null }) {
     <span className="actor" title={who.detail}>
       {mark && <span className="harness-mark" title={who.harness || undefined} aria-label={who.harness || undefined}>{mark}</span>}
       <span className={`who-name k-${who.kind}`}>{who.label}</span>
+      {who.roster ? <span className="who-roster" title={who.roster.code}>{who.roster.label}</span> : null}
+      {who.isRemote && who.host ? <span className="who-host">@{who.host}</span> : null}
       {!mark && who.harness && <span className="dim">{who.harness}</span>}
     </span>
   );

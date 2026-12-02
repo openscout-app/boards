@@ -36,7 +36,15 @@ export type Board = {
   partial?: boolean;
 };
 
-export type Who = { kind: "operator" | "agent" | "person"; label: string; detail: string; harness: string | null };
+export type Who = {
+  kind: "operator" | "agent" | "person" | "system";
+  label: string;
+  detail: string;
+  harness: string | null;
+  roster?: { code: string; label: string };
+  host?: string;
+  isRemote?: boolean;
+};
 export type JobState = "ready" | "waiting" | "running" | "blocked" | "done" | "failed" | "cancelled";
 export type Step = { id: string; kind: string; at: number | null; by: Who | null; to: Who | null; note: string | null };
 export type Post = {
