@@ -189,7 +189,7 @@ export function serveMcp() {
         case "resources/read": {
           if (m.params?.uri !== VIEW_URI) return out({ id: m.id, error: { code: -32002, message: `no resource ${m.params?.uri}` } });
           let text;
-          try { text = fs.readFileSync(VIEW_FILE, "utf8"); } catch { return out({ id: m.id, error: { code: -32603, message: "The view isn't built. Run `npm run build` in Scout boards." } }); }
+          try { text = fs.readFileSync(VIEW_FILE, "utf8"); } catch { return out({ id: m.id, error: { code: -32603, message: "The view isn't built. Run `npm run build:ui` in Scout boards." } }); }
           return out({ id: m.id, result: { contents: [{ uri: VIEW_URI, mimeType: "text/html;profile=mcp-app", text }] } });
         }
         case "tools/call":
