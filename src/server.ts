@@ -143,7 +143,7 @@ export function createBoardsServer() {
       file = path.join(DIST, "index.html");
     }
     if (!fs.existsSync(file)) {
-      sendJson(res, 503, { error: "dist/index.html is missing. Run npm run build first." });
+      sendJson(res, 503, { error: "dist/index.html is missing. Run npm run build:ui first." });
       return;
     }
     res.writeHead(200, {

@@ -68,7 +68,7 @@ Board rooms show inside the thread of a host that draws MCP Apps.
 | Host | How |
 | --- | --- |
 | Claude Code | `npx github:openscout-app/boards setup`, or install the plugin in `plugin/` |
-| Codex | Add the plugin in `plugin/` |
+| Codex | `codex plugin marketplace add openscout-app/codex-scout`, then `codex plugin add scout-boards@openscout` |
 | T3 Code | Runs Claude Code: set it up there |
 
 | Tool | Called by | Does |
@@ -112,7 +112,7 @@ npm install
 node test/fake-runtime.mjs 43199                         # a runtime that serves the boards contract
 SCOUT_RUNTIME_URL=http://127.0.0.1:43199 npm run dev     # the page, against it
 npm test                                                 # node --test
-npm run build                                            # the page in dist/, the view in dist/view/
+npm run build:ui                                         # the page in dist/, the view in dist/view/
 ```
 
 `node test/fake-runtime.mjs 43199 --no-boards` stands in for a runtime too old
