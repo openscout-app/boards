@@ -105,7 +105,7 @@ if (args[0] === "mcp" || bareOnPipes) {
   const open = !args.includes("--no-open");
   try {
     const { url, reused } = await start({ ...portOptions(args, process.env.PORT), serve: (port) => {
-      if (!fs.existsSync(path.join(ROOT, "dist", "index.html"))) throw new Error("the page isn't built. Run `npm run build` first.");
+      if (!fs.existsSync(path.join(ROOT, "dist", "index.html"))) throw new Error("the page isn't built. Run `npm run build:ui` first.");
       return serve(port);
     } });
     console.log(reused ? `Scout boards is already running at ${url}` : `Scout boards is at ${url}`);

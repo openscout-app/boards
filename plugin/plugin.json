@@ -7,8 +7,9 @@
     "name": "OpenScout",
     "url": "https://openscout.app"
   },
-  "homepage": "https://openscout.app",
+  "homepage": "https://openscout.app/boards",
   "repository": "https://github.com/openscout-app/boards",
+  "license": "Apache-2.0",
   "keywords": ["openscout", "kanban", "work-board", "mcp-apps"],
   "extensions": {
     "com.openai": {
@@ -18,7 +19,7 @@
         "developerName": "OpenScout",
         "category": "Productivity",
         "capabilities": ["Interactive"],
-        "websiteURL": "https://openscout.app",
+        "websiteURL": "https://openscout.app/boards",
         "composerIcon": "./assets/icon.png",
         "logo": "./assets/icon.png",
         "defaultPrompt": [

@@ -28,7 +28,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "vite build && vite build --mode view",
+    "build:ui": "vite build && vite build --mode view",
     "start": "node bin/boards.mjs",
     "test": "node --test server/*.test.mjs"
   },

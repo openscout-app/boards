@@ -6,8 +6,9 @@
     "name": "OpenScout",
     "url": "https://openscout.app"
   },
-  "homepage": "https://openscout.app",
+  "homepage": "https://openscout.app/boards",
   "repository": "https://github.com/openscout-app/boards",
+  "license": "Apache-2.0",
   "keywords": ["openscout", "kanban", "work-board", "mcp-apps"],
   "mcpServers": "./mcp.json",
   "icon": "./assets/icon.png"
